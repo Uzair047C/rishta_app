@@ -89,7 +89,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               valueColor: AlwaysStoppedAnimation(Colors.white),
                             ),
                           )
-                        : const _GoogleIconFallback(),
+                        : const _GoogleIcon(),
                     label: Text(
                       isSigningIn ? 'Signing in…' : 'Continue with Google',
                       style: const TextStyle(
@@ -222,28 +222,37 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 }
 
-class _GoogleIconFallback extends StatelessWidget {
-  const _GoogleIconFallback();
+/// Official Google 'G' logo (assets/icons/, 1x-4x from the brand kit).
+/// Dark variant on dark themes; iOS ships its own variant.
+class _GoogleIcon extends StatelessWidget {
+  const _GoogleIcon();
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final path = dark ? 'assets/icons/google_logo_dark.png' : 'assets/icons/google_logo.png';
+    return Image.asset(
+      path,
       width: 20,
       height: 20,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: const LinearGradient(
-          colors: [Color(0xFF4285F4), Color(0xFF34A853), Color(0xFFFBBC05), Color(0xFFEA4335)],
-          stops: [0.0, 0.25, 0.5, 0.75],
+      errorBuilder: (_, __, ___) => Container(
+        width: 20,
+        height: 20,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            colors: [Color(0xFF4285F4), Color(0xFF34A853), Color(0xFFFBBC05), Color(0xFFEA4335)],
+            stops: [0.0, 0.25, 0.5, 0.75],
+          ),
         ),
-      ),
-      child: const Center(
-        child: Text(
-          'G',
-          style: TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w700,
-            fontSize: 12,
+        child: const Center(
+          child: Text(
+            'G',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
           ),
         ),
       ),
