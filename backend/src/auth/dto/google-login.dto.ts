@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsJWT, IsNotEmpty, IsObject, IsOptional, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsJWT, IsNotEmpty, IsOptional, ValidateNested } from 'class-validator';
 import { ConsentDto } from './auth.dto';
 
 export class GoogleLoginDto {
@@ -7,9 +7,11 @@ export class GoogleLoginDto {
   @IsNotEmpty()
   idToken!: string;
 
+  // Same contract as FirebaseLoginDto.consent: an array of consent records.
   @IsOptional()
-  @IsObject()
-  @ValidateNested()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
   @Type(() => ConsentDto)
   consent?: ConsentDto[];
 }
