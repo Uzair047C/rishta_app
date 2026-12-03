@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'package:http/http.dart' as http;
@@ -20,6 +21,9 @@ enum ApiError {
   targetNotVerified,
   unavailable,
   previouslyUnmatched,
+  emailNotVerified,
+  accountExistsDifferentProvider,
+  accountSuspended,
   networkError,
   unknown;
 
@@ -34,6 +38,10 @@ enum ApiError {
         'target_not_verified' => ApiError.targetNotVerified,
         'unavailable' => ApiError.unavailable,
         'previously_unmatched' => ApiError.previouslyUnmatched,
+        'email_not_verified' => ApiError.emailNotVerified,
+        'account_exists_with_different_provider' => ApiError.accountExistsDifferentProvider,
+        'account_suspended' => ApiError.accountSuspended,
+        'account_banned' => ApiError.accountSuspended,
         'network_error' => ApiError.networkError,
         _ => ApiError.unknown,
       };
@@ -51,6 +59,11 @@ enum ApiError {
         ApiError.targetNotVerified => 'This profile is not available. Please try another.',
         ApiError.unavailable => 'This profile is not available right now.',
         ApiError.previouslyUnmatched => 'You previously unmatched. A new match is not possible.',
+        ApiError.emailNotVerified =>
+            'Please verify your email first. Check your inbox for the verification link.',
+        ApiError.accountExistsDifferentProvider =>
+            'An account with this email already exists. Sign in with your original method.',
+        ApiError.accountSuspended => 'This account has been suspended. Contact support if you think this is a mistake.',
         ApiError.networkError => 'Network error. Please check your connection and try again.',
         ApiError.unknown => 'Something went wrong. Please try again.',
       };
@@ -81,6 +94,7 @@ class Api {
     http.Client? client,
     String? baseUrl,
     AuthStorage? authStorage,
+    this.onSessionExpired,
   }) : _client = client ?? http.Client(),
        _base = baseUrl,
        _authStorage = authStorage ?? AuthStorage();
@@ -88,6 +102,12 @@ class Api {
   final http.Client _client;
   final String? _base; // nullable initially, resolved on first request
   final AuthStorage _authStorage;
+
+  /// Called once when a hard refresh failure ends the session (storage was
+  /// cleared). authProvider attaches itself to this after construction —
+  /// without it the UI stays "logged in" with no tokens.
+  void Function()? onSessionExpired;
+  bool _sessionExpiredNotified = false;
 
   static const _timeout = Duration(seconds: 20);
 
@@ -133,15 +153,22 @@ class Api {
     return apiBase;
   }
 
-  /// Generates an idempotency key for mutating requests.
+  /// Generates an idempotency key (UUID-v4-shaped) for mutating requests.
+  /// crypto Random (dart:math) per character — one key per request.
   String _generateIdempotencyKey() {
-    // Simple UUID v4 without external dependency
-    final random = DateTime.now().microsecondsSinceEpoch;
-    final chars = '0123456789abcdef';
+    final random = Random.secure();
+    const hex = '0123456789abcdef';
+    final chars = [for (var i = 0; i < 32; i++) hex[random.nextInt(16)]];
+    // Set version nibble and variant bits for a v4-shaped key.
+    chars[12] = '4';
+    chars[16] = hex[8 + random.nextInt(4)];
     return [
-      for (var i = 0; i < 16; i++)
-        i == 6 ? '4' : i == 8 ? '89ab'[random % 4] : chars[random % 16]
-    ].join();
+      chars.sublist(0, 8).join(),
+      chars.sublist(8, 12).join(),
+      chars.sublist(12, 16).join(),
+      chars.sublist(16, 20).join(),
+      chars.sublist(20, 32).join(),
+    ].join('-');
   }
 
   /// Single request path: handles timeouts, non-JSON bodies, error mapping, 401 retry, and idempotency.
@@ -292,6 +319,7 @@ class Api {
       if (response.statusCode == 401 || response.statusCode == 400) {
         await _authStorage.clear();
         clearCachedToken();
+        _notifySessionExpired();
       }
       _refreshing!.complete(false);
       return false;
@@ -304,6 +332,14 @@ class Api {
       // Clear completer after a tick to allow new refresh attempts
       Future.microtask(() => _refreshing = null);
     }
+  }
+
+  /// Fires [onSessionExpired] once per session death (guarded so a burst of
+  /// 401s can't spam it).
+  void _notifySessionExpired() {
+    if (_sessionExpiredNotified) return;
+    _sessionExpiredNotified = true;
+    onSessionExpired?.call();
   }
 
   /// Decodes a JSON list into models using the caller's factory.

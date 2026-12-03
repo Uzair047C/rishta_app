@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -139,18 +140,24 @@ class AuthNotifier extends StateNotifier<AuthState> {
     state = state.copyWith(status: AuthStatus.authenticating, error: null);
 
     try {
-      // Google → Firebase: exchange the Google token for a Firebase credential,
-      // then the single /auth/firebase path (same as email/phone).
-      final idToken = await GoogleSignInService.signIn();
-      if (idToken == null) {
-        // User cancelled
-        state = state.copyWith(status: AuthStatus.unauthenticated);
-        return;
+      UserCredential? fbCred;
+      if (kIsWeb) {
+        // Web: signInWithPopup — google_sign_in 6.x signIn() is deprecated on
+        // web and GIS init is extra setup we don't need.
+        fbCred = await FirebaseAuth.instance.signInWithPopup(GoogleAuthProvider());
+      } else {
+        // Mobile: google_sign_in -> Firebase credential -> Firebase session.
+        final idToken = await GoogleSignInService.signIn();
+        if (idToken == null) {
+          // User cancelled
+          state = state.copyWith(status: AuthStatus.unauthenticated);
+          return;
+        }
+        final googleAuth = GoogleAuthProvider.credential(idToken: idToken);
+        fbCred = await FirebaseAuth.instance.signInWithCredential(googleAuth);
       }
 
-      final googleAuth = GoogleAuthProvider.credential(idToken: idToken);
-      final fbUser =
-          (await FirebaseAuth.instance.signInWithCredential(googleAuth)).user;
+      final fbUser = fbCred.user;
       if (fbUser == null) {
         throw Exception('Firebase sign-in failed');
       }
@@ -159,31 +166,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         throw Exception('Failed to obtain Firebase ID token');
       }
 
-      final response = await _api.post<Map<String, dynamic>>(
-        '/auth/firebase',
-        body: {'idToken': firebaseIdToken, 'consent': _consentPayload()},
-        requiresAuth: false,
-      );
-
-      final accessToken = response['accessToken'] as String;
-      final refreshToken = response['refreshToken'] as String;
-      final user = response['user'] as Map<String, dynamic>;
-      final profileComplete = response['profileComplete'] as bool;
-      final userId = user['id'] as String;
-
-      // Store tokens securely
-      await _authStorage.setTokens(
-        accessToken: accessToken,
-        refreshToken: refreshToken,
-        userId: userId,
-      );
-
-      // Update state
-      state = AuthState(
-        status: profileComplete ? AuthStatus.authenticated : AuthStatus.onboarding,
-        userId: userId,
-        profileComplete: profileComplete,
-      );
+      await _exchange(firebaseIdToken);
     } on ApiException catch (e) {
       state = state.copyWith(
         status: AuthStatus.unauthenticated,
@@ -205,8 +188,40 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  /// Shared tail of every login: Firebase ID token -> /auth/firebase -> tokens
+  /// stored + auth state set. All providers (Google/email/phone) route here.
+  Future<void> _exchange(String idToken) async {
+    final response = await _api.post<Map<String, dynamic>>(
+      '/auth/firebase',
+      body: {'idToken': idToken, 'consent': _consentPayload()},
+      requiresAuth: false,
+    );
+
+    final accessToken = response['accessToken'] as String;
+    final refreshToken = response['refreshToken'] as String;
+    final user = response['user'] as Map<String, dynamic>;
+    final profileComplete = response['profileComplete'] as bool;
+    final userId = user['id'] as String;
+
+    // Store tokens securely
+    await _authStorage.setTokens(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+      userId: userId,
+    );
+
+    // Update state
+    state = AuthState(
+      status: profileComplete ? AuthStatus.authenticated : AuthStatus.onboarding,
+      userId: userId,
+      profileComplete: profileComplete,
+    );
+  }
+
   /// Sign up with email and password via Firebase Auth.
-  /// Sends email verification, then exchanges Firebase ID token for app tokens.
+  /// Creates the user and sends the verification email. Does NOT sign the
+  /// user in — the backend rejects unverified password tokens with
+  /// email_not_verified. EmailAuthScreen pushes VerifyEmailScreen next.
   Future<void> signUpWithEmail(String email, String password) async {
     state = state.copyWith(status: AuthStatus.authenticating, error: null);
 
@@ -219,36 +234,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
       // Send email verification
       await credential.user?.sendEmailVerification();
 
-      // Get Firebase ID token
-      final idToken = await credential.user!.getIdToken();
-      if (idToken == null) {
-        throw Exception('Failed to obtain Firebase ID token');
-      }
-
-      // Exchange Firebase ID token for app tokens
-      final response = await _api.post<Map<String, dynamic>>(
-        '/auth/firebase',
-        body: {'idToken': idToken, 'consent': _consentPayload()},
-        requiresAuth: false,
-      );
-
-      final accessToken = response['accessToken'] as String;
-      final refreshToken = response['refreshToken'] as String;
-      final user = response['user'] as Map<String, dynamic>;
-      final profileComplete = response['profileComplete'] as bool;
-      final userId = user['id'] as String;
-
-      await _authStorage.setTokens(
-        accessToken: accessToken,
-        refreshToken: refreshToken,
-        userId: userId,
-      );
-
-      state = AuthState(
-        status: profileComplete ? AuthStatus.authenticated : AuthStatus.onboarding,
-        userId: userId,
-        profileComplete: profileComplete,
-      );
+      // Not signed in yet: waiting for the email click.
+      state = const AuthState(status: AuthStatus.unauthenticated);
     } on FirebaseAuthException catch (e) {
       state = state.copyWith(
         status: AuthStatus.unauthenticated,
@@ -281,42 +268,23 @@ class AuthNotifier extends StateNotifier<AuthState> {
         password: password,
       );
 
-      // Check email verification
-      if (!credential.user!.emailVerified) {
-        await credential.user!.sendEmailVerification();
+      // Check email verification. reload() first so the email_verified flag is
+      // fresh (Firebase caches the user); getIdToken(true) forces refresh so
+      // the token's claim isn't stale either.
+      final fbUser = credential.user!;
+      await fbUser.reload();
+      if (!fbUser.emailVerified) {
+        await fbUser.sendEmailVerification();
         throw Exception('Email not verified. A new verification email has been sent.');
       }
 
       // Get Firebase ID token
-      final idToken = await credential.user!.getIdToken();
+      final idToken = await fbUser.getIdToken(true);
       if (idToken == null) {
         throw Exception('Failed to obtain Firebase ID token');
       }
 
-      // Exchange Firebase ID token for app tokens
-      final response = await _api.post<Map<String, dynamic>>(
-        '/auth/firebase',
-        body: {'idToken': idToken, 'consent': _consentPayload()},
-        requiresAuth: false,
-      );
-
-      final accessToken = response['accessToken'] as String;
-      final refreshToken = response['refreshToken'] as String;
-      final user = response['user'] as Map<String, dynamic>;
-      final profileComplete = response['profileComplete'] as bool;
-      final userId = user['id'] as String;
-
-      await _authStorage.setTokens(
-        accessToken: accessToken,
-        refreshToken: refreshToken,
-        userId: userId,
-      );
-
-      state = AuthState(
-        status: profileComplete ? AuthStatus.authenticated : AuthStatus.onboarding,
-        userId: userId,
-        profileComplete: profileComplete,
-      );
+      await _exchange(idToken);
     } on FirebaseAuthException catch (e) {
       state = state.copyWith(
         status: AuthStatus.unauthenticated,
@@ -428,6 +396,20 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  /// Send a password-reset email (forgot-password flow).
+  Future<void> sendPasswordReset(String email) async {
+    await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+  }
+
+  /// Re-send the verification email to the current Firebase user.
+  Future<void> resendVerificationEmail() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      throw Exception('No signed-in user. Sign in first.');
+    }
+    await user.sendEmailVerification();
+  }
+
   /// Sign out and clear all auth data.
   Future<void> signOut() async {
     // Best effort: tell backend to revoke tokens
@@ -449,10 +431,24 @@ class AuthNotifier extends StateNotifier<AuthState> {
       // Ignore Google sign-out errors
     }
 
+    // Sign out of Firebase so the next email/Google sign-in isn't auto-logged-in.
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (_) {
+      // Ignore Firebase sign-out errors
+    }
+
     // Clear local storage
     await _authStorage.clear();
     _api.clearCachedToken();
 
+    state = const AuthState(status: AuthStatus.unauthenticated);
+  }
+
+  /// Called by Api when a hard refresh failure cleared the session storage.
+  /// Flips the UI to login; safe to fire multiple times.
+  void onSessionExpired() {
+    if (state.status == AuthStatus.unauthenticated) return;
     state = const AuthState(status: AuthStatus.unauthenticated);
   }
 
@@ -474,7 +470,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
 final authProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {
   final authStorage = ref.watch(authStorageProvider);
   final api = ref.watch(apiProvider);
-  return AuthNotifier(authStorage, api);
+  final notifier = AuthNotifier(authStorage, api);
+  // Refresh died with a definite auth failure (Api already cleared storage) —
+  // flip the UI back to login instead of leaving it half-authenticated.
+  api.onSessionExpired = notifier.onSessionExpired;
+  return notifier;
 });
 
 /// Convenience provider for just the auth status.

@@ -9,7 +9,13 @@ import 'models.dart';
 /// API provider with auth storage for token management
 final apiProvider = Provider<Api>((ref) {
   final authStorage = ref.watch(authStorageProvider);
-  return Api(authStorage: authStorage);
+  return Api(
+    authStorage: authStorage,
+    // Refresh died with a definite auth failure (storage already cleared) —
+    // flip the UI back to login instead of leaving it half-authenticated.
+    // onSessionExpired is attached by authProvider after construction to
+    // avoid an apiProvider <-> authProvider initialization cycle.
+  );
 });
 
 /// --------------------------------------------------------- repositories
