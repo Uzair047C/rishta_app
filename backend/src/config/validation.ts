@@ -22,8 +22,9 @@ export const appConfigSchema = Joi.object({
   JWT_ISSUER: Joi.string().default('rishta-api'),
   JWT_AUDIENCE: Joi.string().default('rishta-app'),
 
-  // Google OAuth: comma-separated client IDs (Web/Android/iOS) allowed as
-  // audiences on raw Google ID tokens sent to /auth/google.
+  // Google OAuth: comma-separated client IDs (Web/Android/iOS) — audiences for
+  // the legacy /auth/google route (raw Google tokens). The app itself signs in
+  // through Firebase and posts to /auth/firebase; this is kept for compat.
   GOOGLE_CLIENT_IDS: Joi.string().required().messages({
     'any.required': 'GOOGLE_CLIENT_IDS is required (comma-separated Web/Android/iOS client IDs)',
   }),
