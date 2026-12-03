@@ -89,12 +89,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               valueColor: AlwaysStoppedAnimation(Colors.white),
                             ),
                           )
-                        : Image.asset(
-                            'assets/google_logo.png',
-                            width: 20,
-                            height: 20,
-                            errorBuilder: (_, __, ___) => const _GoogleIconFallback(),
-                          ),
+                        : const _GoogleIconFallback(),
                     label: Text(
                       isSigningIn ? 'Signing in…' : 'Continue with Google',
                       style: const TextStyle(
