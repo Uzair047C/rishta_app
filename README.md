@@ -35,9 +35,10 @@ npm test                      # jest (requires Postgres)
 | `JWT_REFRESH_TTL_DAYS` | Refresh token TTL (default 30) | |
 | `JWT_ISSUER` | JWT `iss` claim (default `rishta-api`) | |
 | `JWT_AUDIENCE` | JWT `aud` claim (default `rishta-app`) | |
-| `FIREBASE_PROJECT_ID` | Firebase project ID | ✅ |
+| `FIREBASE_PROJECT_ID` | Firebase project ID (or set `FIREBASE_SERVICE_ACCOUNT_BASE64` instead of the three vars) | ✅ |
 | `FIREBASE_CLIENT_EMAIL` | Firebase service account email | ✅ |
 | `FIREBASE_PRIVATE_KEY` | Firebase service account private key (with `\n`) | ✅ |
+| `GOOGLE_CLIENT_IDS` | Comma-separated OAuth client IDs for raw Google tokens on `/auth/google` (legacy; the app uses `/auth/firebase`) | ✅ |
 | `STREAM_API_KEY` | Stream Chat API key | ✅ |
 | `STREAM_API_SECRET` | Stream Chat API secret | ✅ |
 | `REVENUECAT_WEBHOOK_SECRET` | RevenueCat webhook signature secret | ✅ |
@@ -70,6 +71,12 @@ npm run db:seed    # refuses to run when NODE_ENV=production
 
 ### Notable implementations
 
+- **Authentication.** All sign-in (Google, email/password, phone OTP) goes through
+  Firebase Auth on the client; the app exchanges the Firebase ID token at
+  `POST /auth/firebase`, the backend verifies it with Firebase Admin and issues its
+  own access/refresh pair. Unverified email/password sign-ins are rejected with
+  `email_not_verified`; suspended/banned users get `account_suspended`/`account_banned`.
+  One email can never map to two user rows (linking by verified token email).
 - **`Repo<T>`** (`src/db/db.ts`) — generic table gateway; column allowlist per table.
 - **Stream tokens** (`src/auth/auth.service.ts:getStreamToken`) — issues Stream server token.
 - **Moderation** (`src/moderation/`) — flags for human review; degrades to passthrough when unconfigured.
