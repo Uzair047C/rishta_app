@@ -208,7 +208,7 @@ class Api {
     if (kDebugMode) {
       debugPrint('API Request: $method $base$path');
       if (query?.isNotEmpty ?? false) debugPrint('  Query: $query');
-      if (body != null) debugPrint('  Body: $body');
+      if (body != null) debugPrint('  Body: ${_redact(body)}');
     }
 
     final startTime = DateTime.now();
@@ -246,12 +246,12 @@ class Api {
 
     // Response logging
     if (kDebugMode) {
-      debugPrint('API Response: $method $_base$path ${response.statusCode} (${duration}ms)');
+      debugPrint('API Response: $method $base$path ${response.statusCode} (${duration}ms)');
       if (response.statusCode >= 400) {
         debugPrint('  Error: ${response.statusCode} - ${_messageOf(decoded)}');
-        debugPrint('  Response body: ${response.body}');
+        debugPrint('  Response body: ${_redact(decoded)}');
       } else if (kDebugMode && response.body.isNotEmpty) {
-        debugPrint('  Response: ${response.body}');
+        debugPrint('  Response: ${_redact(decoded)}');
       }
     }
 
@@ -340,6 +340,22 @@ class Api {
     if (_sessionExpiredNotified) return;
     _sessionExpiredNotified = true;
     onSessionExpired?.call();
+  }
+
+  /// Copies a decoded JSON body with token-like fields replaced by
+  /// `<redacted>` so debug logs never print credentials.
+  static Object? _redact(Object? body) {
+    const secretKeys = {'idToken', 'refreshToken', 'accessToken'};
+    if (body is Map) {
+      return body.map((k, v) => MapEntry(
+            '$k',
+            secretKeys.contains('$k') ? '<redacted>' : _redact(v),
+          ));
+    }
+    if (body is List) {
+      return body.map(_redact).toList();
+    }
+    return body;
   }
 
   /// Decodes a JSON list into models using the caller's factory.

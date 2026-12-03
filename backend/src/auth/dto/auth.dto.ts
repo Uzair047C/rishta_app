@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsDateString, IsIn, IsJWT, IsNotEmpty, IsObject, IsOptional, IsString, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsDateString, IsIn, IsJWT, IsNotEmpty, IsOptional, IsString, ValidateNested } from 'class-validator';
 
 export class RefreshDto {
   @IsString()
@@ -27,9 +27,11 @@ export class FirebaseLoginDto {
   @IsNotEmpty()
   idToken!: string;
 
+  // Client sends an array of consent records, not a single object.
   @IsOptional()
-  @IsObject()
-  @ValidateNested()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
   @Type(() => ConsentDto)
   consent?: ConsentDto[];
 }
