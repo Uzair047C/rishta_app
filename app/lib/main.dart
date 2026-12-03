@@ -6,6 +6,7 @@ import 'core/core.dart';
 import 'features/feed/feed_screen.dart';
 import 'features/matches/matches_screen.dart';
 import 'features/settings/settings_screen.dart';
+import 'firebase_options.dart';
 
 /// Live theme mode state for dynamic light/dark toggling.
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
@@ -15,9 +16,11 @@ Future<void> main() async {
   debugPrint('Main: Starting app');
 
   // Firebase is required for email/phone auth, the Google->Firebase token
-  // exchange, and FCM push. google-services.json supplies the options.
+  // exchange, and FCM push. DefaultFirebaseOptions comes from
+  // firebase_options.dart (flutterfire configure) — explicit options so init
+  // never silently no-ops on web/windows and the error is visible if it fails.
   try {
-    await Firebase.initializeApp();
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   } catch (e) {
     debugPrint('Firebase.initializeApp failed: $e');
   }
