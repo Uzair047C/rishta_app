@@ -65,7 +65,16 @@ export class AuthService {
     return createHash('sha256').update(token).digest('hex');
   }
 
-  async validateFirebaseIdToken(idToken: string): Promise<{ firebaseUid: string; email: string; emailVerified: boolean; phone?: string; name?: string }> {
+  async validateFirebaseIdToken(
+    idToken: string,
+  ): Promise<{
+    firebaseUid: string;
+    email: string;
+    emailVerified: boolean;
+    phone?: string;
+    name?: string;
+    signInProvider: string;
+  }> {
     try {
       const decodedToken = await getAuth(this.firebaseApp).verifyIdToken(idToken, true);
 
@@ -76,8 +85,17 @@ export class AuthService {
         // firebase.phone_number is present on phone-auth ID tokens
         phone: (decodedToken as { phone_number?: string }).phone_number,
         name: decodedToken.name ?? undefined,
+        // 'password' | 'google.com' | 'phone' | 'anonymous' — decides whether
+        // email_verified must gate login (Google emails are always verified).
+        signInProvider: decodedToken.firebase?.sign_in_provider ?? 'unknown',
       };
     } catch (error) {
+      const code =
+        typeof (error as { code?: string }).code === 'string'
+          ? (error as { code: string }).code
+          : 'unknown';
+      // auth/id-token-expired, auth/argument-error, credential errors, etc.
+      console.error(`Firebase verifyIdToken failed: ${code}`);
       throw new UnauthorizedException('Invalid Firebase ID token');
     }
   }
@@ -114,8 +132,17 @@ export class AuthService {
     return { accessToken, refreshToken, user, profileComplete };
   }
 
-  async firebaseLogin(idToken: string, consent?: ConsentDto[]): Promise<{ accessToken: string; refreshToken: string; user: UserRow; profileComplete: boolean }> {
+  async firebaseLogin(
+    idToken: string,
+    consent?: ConsentDto[],
+  ): Promise<{ accessToken: string; refreshToken: string; user: UserRow; profileComplete: boolean }> {
     const firebasePayload = await this.validateFirebaseIdToken(idToken);
+
+    // Password sign-ins are only trusted once Firebase confirms the email is
+    // verified. Google/phone providers are pre-verified upstream, so no check.
+    if (firebasePayload.signInProvider === 'password' && !firebasePayload.emailVerified) {
+      throw new ForbiddenException('email_not_verified');
+    }
 
     // Phone-auth tokens carry a phone_number claim and no email — route them
     // to the phone-aware find-or-create.

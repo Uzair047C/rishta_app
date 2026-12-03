@@ -322,6 +322,71 @@ describe('AuthService', () => {
     });
   });
 
+  describe('firebaseLogin provider/verification gates', () => {
+    it('should reject an unverified password sign-in with email_not_verified', async () => {
+      mockVerifyIdToken.mockResolvedValueOnce({
+        uid: 'pw-uid-1',
+        email: 'pw@example.com',
+        email_verified: false,
+        firebase: { sign_in_provider: 'password' },
+      });
+
+      await expect(service.firebaseLogin('pw-id-token')).rejects.toThrow(
+        new ForbiddenException('email_not_verified'),
+      );
+      expect(usersService.findOrCreateByFirebaseUid).not.toHaveBeenCalled();
+    });
+
+    it('should allow a verified password sign-in', async () => {
+      mockVerifyIdToken.mockResolvedValueOnce({
+        uid: 'pw-uid-2',
+        email: 'pw2@example.com',
+        email_verified: true,
+        firebase: { sign_in_provider: 'password' },
+      });
+      usersService.findOrCreateByFirebaseUid.mockResolvedValue(mockUser);
+      usersService.requireOnboarded.mockResolvedValue(mockUser);
+      jwtService.sign.mockReturnValue('access-token');
+      db.query.mockResolvedValue({ rows: [], rowCount: 1 });
+
+      const result = await service.firebaseLogin('pw-id-token');
+      expect(result).toHaveProperty('accessToken');
+    });
+
+    it('should NOT check email_verified for Google-provider tokens', async () => {
+      mockVerifyIdToken.mockResolvedValueOnce({
+        uid: 'g-uid-1',
+        email: 'g@example.com',
+        email_verified: true,
+        firebase: { sign_in_provider: 'google.com' },
+      });
+      usersService.findOrCreateByFirebaseUid.mockResolvedValue(mockUser);
+      usersService.requireOnboarded.mockResolvedValue(mockUser);
+      jwtService.sign.mockReturnValue('access-token');
+      db.query.mockResolvedValue({ rows: [], rowCount: 1 });
+
+      await expect(service.firebaseLogin('g-id-token')).resolves.toHaveProperty('accessToken');
+    });
+
+    it('should reject banned users with account_banned', async () => {
+      usersService.findOrCreateByFirebaseUid.mockResolvedValue({ ...mockUser, status: 'banned' });
+      jwtService.sign.mockReturnValue('access-token');
+
+      await expect(service.firebaseLogin('valid-id-token')).rejects.toThrow(ForbiddenException);
+      await expect(service.firebaseLogin('valid-id-token')).rejects.toThrow('account_banned');
+      expect(jwtService.sign).not.toHaveBeenCalled();
+    });
+
+    it('should log the Firebase error code when verification fails', async () => {
+      const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockVerifyIdToken.mockRejectedValueOnce({ code: 'auth/id-token-expired' });
+
+      await expect(service.firebaseLogin('expired-token')).rejects.toThrow(UnauthorizedException);
+      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('auth/id-token-expired'));
+      consoleSpy.mockRestore();
+    });
+  });
+
   describe('refreshAccessToken', () => {
     it('should throw UnauthorizedException for invalid refresh token', async () => {
       const mockTxDb: ExtendedQueryable = {

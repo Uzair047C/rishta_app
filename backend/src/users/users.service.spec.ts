@@ -142,6 +142,28 @@ describe('UsersService', () => {
       // Should only call oneOrNone once (for firebase_uid lookup)
       expect(db.oneOrNone).toHaveBeenCalledTimes(1);
     });
+
+    it('should link a Google sign-in to an existing UNVERIFIED email row (no duplicate INSERT)', async () => {
+      // Password signup created an unverified row; the same person then signs
+      // in with Google. The token is verified, the row is not — linking must
+      // still happen or the INSERT below crashes on users_email_unique_lower.
+      const unverifiedUser = { ...mockUser, firebase_uid: null, email_verified: false };
+      db.oneOrNone
+        .mockResolvedValueOnce(null) // No Firebase UID match
+        .mockResolvedValueOnce(unverifiedUser); // Find by email (row unverified)
+      db.query.mockResolvedValue({ rows: [], rowCount: 1 });
+
+      const result = await service.findOrCreateByFirebaseUid('google-uid-1', 'test@example.com', 'Test', true);
+
+      expect(result.firebase_uid).toBe('google-uid-1');
+      expect(result.email_verified).toBe(true);
+      // UPDATE link, not INSERT
+      expect(db.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE users SET'),
+        [unverifiedUser.id, 'google-uid-1'],
+      );
+      expect(db.one).not.toHaveBeenCalled(); // no INSERT
+    });
   });
 
   describe('require', () => {

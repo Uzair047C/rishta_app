@@ -75,9 +75,13 @@ export class UsersService {
 
     // If no Firebase UID match, look for user with this email ONLY when both are verified
     if (emailVerified) {
+      // Match any row with this email, verified or not: an unverified
+      // email/password user signing in with Google owns that email (Google
+      // guarantees verified addresses), so linking is safe and skipping it
+      // would crash the INSERT below on users_email_unique_lower.
       user = await this.db.oneOrNone<UserRow>(
-        'SELECT * FROM users WHERE lower(email) = $1 AND email_verified = true',
-        [lowerEmail]
+        'SELECT * FROM users WHERE lower(email) = $1',
+        [lowerEmail],
       );
 
       if (user) {
