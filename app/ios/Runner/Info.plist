@@ -71,16 +71,20 @@
 	<!-- Google Sign-In (iOS): from Google Cloud Console > Credentials > iOS OAuth client.
 	     Replace the placeholder with your real iOS client ID and its reversed form. -->
 	<key>GIDClientID</key>
-	<string>385499016700-qblfg71vt10kt1pjijemgff80tjan6hl.apps.googleusercontent.com</string>
+	<string>550519095432-5qcabgkbdiqoqmdv2v08kc6n48vuuor4.apps.googleusercontent.com</string>
+	<key>GIDServerClientID</key>
+	<string>550519095432-mhdvj63d9kf5m1ej57rr1d93v1f77l46.apps.googleusercontent.com</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
 			<key>CFBundleURLName</key>
 			<string>Google Sign-In</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<!-- reversed client ID, e.g. com.googleusercontent.apps.385499016700-abc123 -->
-				<string>com.googleusercontent.apps.385499016700-qblfg71vt10kt1pjijemgff80tjan6hl</string>
+				<!-- reversed client ID from GoogleService-Info.plist REVERSED_CLIENT_ID -->
+				<string>com.googleusercontent.apps.550519095432-5qcabgkbdiqoqmdv2v08kc6n48vuuor4</string>
 			</array>
 		</dict>
 	</array>

@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- Allow cleartext HTTP for local backend (10.0.2.2:3000) on debug builds -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

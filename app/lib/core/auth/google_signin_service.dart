@@ -10,16 +10,24 @@ class GoogleSignInService {
   static GoogleSignIn? _instance;
   static bool _initialized = false;
 
+  // Project 550519095432 (rishta-app-316aa) OAuth clients:
+  // - Web (serverClientId): 550519095432-mhdvj63d9kf5m1ej57rr1d93v1f77l46.apps.googleusercontent.com
+  // - iOS (clientId): 550519095432-5qcabgkbdiqoqmdv2v08kc6n48vuuor4.apps.googleusercontent.com
+  // - Android: read from google-services.json (client_type 1)
+  static const _webClientId =
+      '550519095432-mhdvj63d9kf5m1ej57rr1d93v1f77l46.apps.googleusercontent.com';
+  static const _iosClientId =
+      '550519095432-5qcabgkbdiqoqmdv2v08kc6n48vuuor4.apps.googleusercontent.com';
+
   /// Initialize Google Sign-In. Never throws — safe to call from main().
-  /// Web client ID comes from window.GOOGLE_SERVER_CLIENT_ID (flutter_bootstrap.js);
-  /// on mobile the web client ID is passed via --dart-define=GOOGLE_SERVER_CLIENT_ID.
   static Future<void> initialize() async {
     if (_initialized) return;
     _initialized = true;
     try {
       final webClientId = kIsWeb
-          ? await getGoogleClientId() ?? ''
-          : const String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID');
+          ? (await getGoogleClientId() ?? _webClientId)
+          : _webClientId;
+
       if (webClientId.isEmpty) {
         debugPrint('GOOGLE_SERVER_CLIENT_ID not configured — Google sign-in disabled');
         return;
@@ -27,7 +35,7 @@ class GoogleSignInService {
 
       // iOS needs its own clientId (no google-services.json equivalent);
       // Android reads its client from google-services.json.
-      const iosClientId = String.fromEnvironment('GOOGLE_IOS_CLIENT_ID');
+      final iosClientId = kIsWeb ? webClientId : _iosClientId;
 
       _instance = GoogleSignIn(
         scopes: ['email', 'profile', 'openid'],
