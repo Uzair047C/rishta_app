@@ -24,16 +24,11 @@ export class OutboxWorker implements OnApplicationBootstrap {
       { timezone: 'UTC' },
     );
 
-    // Also define the worker for this job
-    await this.pgBoss.subscribe('outbox.process', async (jobs: { id: string; name: string; data: { type: string; payload: any } }[]) => {
-      // pg-boss v10+ passes array of jobs with {id, name, data}
-      for (const job of jobs) {
-        await this.processJob({
-          id: parseInt(job.id, 10),
-          type: job.data.type,
-          payload: job.data.payload,
-        });
-      }
+    // The cron tick's job data is just the schedule payload ({}), NOT an
+    // outbox row. The tick's only job is to drain the DB outbox table.
+    // Actual outbox rows go through processJob via processBatch's SELECT.
+    await this.pgBoss.subscribe('outbox.process', async () => {
+      await this.processBatch(100);
     }, { teamSize: 1, teamConcurrency: 1 });
 
     this.log.log('Outbox worker scheduled (every minute)');
