@@ -86,6 +86,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   /// Restore session from secure storage on app startup.
   Future<void> _restoreSession() async {
     state = const AuthState(status: AuthStatus.authenticating);
+    String? userId;
     try {
       final hasSession = await _authStorage.hasSession();
       if (!hasSession) {
@@ -93,7 +94,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         return;
       }
 
-      final userId = await _authStorage.getUserId();
+      userId = await _authStorage.getUserId();
       if (userId == null) {
         await _authStorage.clear();
         state = const AuthState(status: AuthStatus.unauthenticated);
@@ -117,6 +118,16 @@ class AuthNotifier extends StateNotifier<AuthState> {
         state = state.copyWith(status: AuthStatus.onboarding);
       }
     } on ApiException catch (e) {
+      // "No profile yet" (brand-new user, or backend throws profile_incomplete
+      // as a 403): a valid session that belongs on onboarding, not a logout.
+      if (e.statusCode == 404 || e.error == ApiError.profileIncomplete) {
+        state = AuthState(
+          status: AuthStatus.onboarding,
+          userId: userId,
+          profileComplete: false,
+        );
+        return;
+      }
       // Only clear session on real auth rejections from the server
       // (401/403), never on network errors — offline launch stays signed in.
       if (e.statusCode == 401 || e.statusCode == 403) {

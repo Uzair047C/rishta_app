@@ -111,7 +111,10 @@ describe('JwtAuthGuard', () => {
       issuer: 'rishta-api',
       audience: 'rishta-app',
     });
-    expect(db.oneOrNone).toHaveBeenCalledWith('SELECT * FROM users WHERE id = $1', ['test-user-id']);
+    expect(db.oneOrNone).toHaveBeenCalledWith(
+      'SELECT id, email, phone, status, is_admin, firebase_uid FROM users WHERE id = $1',
+      ['test-user-id'],
+    );
   });
 
   it('should throw UnauthorizedException for invalid/expired token', async () => {
@@ -142,5 +145,36 @@ describe('JwtAuthGuard', () => {
     await guard.canActivate(ctx as any);
 
     expect(db.oneOrNone).toHaveBeenCalledTimes(2);
+  });
+
+  it('should accept the canonical `sub` claim', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    jwtService.verify.mockReturnValue({ sub: 'test-user-id' });
+    db.oneOrNone.mockResolvedValue({ id: 'test-user-id', status: 'active', is_admin: false });
+    const ctx = mockContext(mockRequest({ authorization: 'Bearer valid-token' }));
+
+    const result = await guard.canActivate(ctx as any);
+
+    expect(result).toBe(true);
+    expect(db.oneOrNone).toHaveBeenCalledWith(expect.any(String), ['test-user-id']);
+  });
+
+  it('should accept the legacy `userId` claim for one release', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    jwtService.verify.mockReturnValue({ userId: 'test-user-id' });
+    db.oneOrNone.mockResolvedValue({ id: 'test-user-id', status: 'active', is_admin: false });
+    const ctx = mockContext(mockRequest({ authorization: 'Bearer valid-token' }));
+
+    const result = await guard.canActivate(ctx as any);
+
+    expect(result).toBe(true);
+  });
+
+  it('should reject a token with neither sub nor userId claim', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    jwtService.verify.mockReturnValue({});
+    const ctx = mockContext(mockRequest({ authorization: 'Bearer valid-token' }));
+
+    await expect(guard.canActivate(ctx as any)).rejects.toThrow(UnauthorizedException);
   });
 });

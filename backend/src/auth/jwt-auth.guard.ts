@@ -58,9 +58,20 @@ export class JwtAuthGuard implements CanActivate {
         audience: this.jwtAudience,
       });
 
-      // Fetch the whole user on every request — a suspended/banned user must be
-      // cut off the moment an admin flips their status, so nothing is cached.
-      const user = await this.db.oneOrNone<UserRow>('SELECT * FROM users WHERE id = $1', [payload.userId]);
+      // `sub` is the canonical claim; the legacy `userId` claim is accepted
+      // for one release so existing access tokens keep working.
+      const userId = payload.sub ?? payload.userId;
+      if (!userId) {
+        throw new UnauthorizedException('Invalid token');
+      }
+
+      // Fetch only the columns callers use on every request — a suspended/banned
+      // user must be cut off the moment an admin flips their status, so nothing
+      // is cached.
+      const user = await this.db.oneOrNone<UserRow>(
+        'SELECT id, email, phone, status, is_admin, firebase_uid FROM users WHERE id = $1',
+        [userId],
+      );
       if (!user) {
         throw new UnauthorizedException('User not found');
       }

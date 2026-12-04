@@ -6,7 +6,10 @@ export const CurrentUser = createParamDecorator(
     const request = context.switchToHttp().getRequest();
     const user = request.user as UserRow | undefined;
     if (!user) return undefined;
-    if (data) return user[data];
-    return user;
+    // No field requested: every call site declares `@CurrentUser() userId: string`,
+    // so hand back the id — returning the whole row object put JSON into uuid
+    // params ("invalid input syntax for type uuid", proven on live Postgres).
+    if (!data) return user.id;
+    return user[data];
   },
 );

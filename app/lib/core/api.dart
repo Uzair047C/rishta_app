@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 import 'auth_storage.dart';
 import 'config_provider.dart';
 
@@ -153,23 +153,9 @@ class Api {
     return apiBase;
   }
 
-  /// Generates an idempotency key (UUID-v4-shaped) for mutating requests.
-  /// crypto Random (dart:math) per character — one key per request.
-  String _generateIdempotencyKey() {
-    final random = Random.secure();
-    const hex = '0123456789abcdef';
-    final chars = [for (var i = 0; i < 32; i++) hex[random.nextInt(16)]];
-    // Set version nibble and variant bits for a v4-shaped key.
-    chars[12] = '4';
-    chars[16] = hex[8 + random.nextInt(4)];
-    return [
-      chars.sublist(0, 8).join(),
-      chars.sublist(8, 12).join(),
-      chars.sublist(12, 16).join(),
-      chars.sublist(16, 20).join(),
-      chars.sublist(20, 32).join(),
-    ].join('-');
-  }
+  /// Idempotency key for mutating requests: one per logical action, reused on
+  /// the 401-refresh retry so the backend dedupes the same action once, not twice.
+  String? _idempotencyKey;
 
   /// Single request path: handles timeouts, non-JSON bodies, error mapping, 401 retry, and idempotency.
   Future<T> request<T>(
@@ -189,9 +175,11 @@ class Api {
     final request = http.Request(method, uri)
       ..headers['content-type'] = 'application/json';
 
-    // Add idempotency key for mutating requests (like, purchase)
+    // Add idempotency key for mutating requests (like, purchase). Generated
+    // once per logical action and reused on the 401-retry; cleared after a
+    // successful/non-retryable response so the next action gets a fresh key.
     if (requiresAuth && (method == 'POST' || method == 'PUT' || method == 'PATCH')) {
-      request.headers['idempotency-key'] = _generateIdempotencyKey();
+      request.headers['idempotency-key'] = _idempotencyKey ??= const Uuid().v4();
     }
 
     // Add Authorization header if auth is required
@@ -236,6 +224,8 @@ class Api {
     }
 
     final duration = DateTime.now().difference(startTime).inMilliseconds;
+
+    if (response.statusCode < 400 && _idempotencyKey != null) _idempotencyKey = null;
 
     Object? decoded;
     try {

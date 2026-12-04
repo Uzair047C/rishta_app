@@ -33,6 +33,12 @@ describe('AuthController', () => {
     is_admin: false,
   } as any;
 
+  const mockRequest = () =>
+    ({
+      ip: '127.0.0.1',
+      headers: { 'user-agent': 'jest' },
+    }) as any;
+
   beforeEach(async () => {
     const mockAuthService = {
       firebaseLogin: jest.fn(),
@@ -76,10 +82,10 @@ describe('AuthController', () => {
       const expected = { accessToken: 'a', refreshToken: 'r', user: mockUser, profileComplete: true };
       authService.googleLogin.mockResolvedValue(expected);
 
-      const result = await controller.googleLogin({ idToken: 'google-id-token' });
+      const result = await controller.googleLogin(mockRequest(), { idToken: 'google-id-token' });
 
       expect(result).toEqual(expected);
-      expect(authService.googleLogin).toHaveBeenCalledWith('google-id-token', undefined);
+      expect(authService.googleLogin).toHaveBeenCalledWith('google-id-token', undefined, { ip: '127.0.0.1', userAgent: 'jest' });
     });
   });
 
@@ -93,16 +99,16 @@ describe('AuthController', () => {
       };
       authService.firebaseLogin.mockResolvedValue(expected);
 
-      const result = await controller.firebaseLogin({ idToken: 'valid-firebase-id-token' });
+      const result = await controller.firebaseLogin(mockRequest(), { idToken: 'valid-firebase-id-token' });
 
       expect(result).toEqual(expected);
-      expect(authService.firebaseLogin).toHaveBeenCalledWith('valid-firebase-id-token', undefined);
+      expect(authService.firebaseLogin).toHaveBeenCalledWith('valid-firebase-id-token', undefined, { ip: '127.0.0.1', userAgent: 'jest' });
     });
 
     it('should propagate UnauthorizedException from service', async () => {
       authService.firebaseLogin.mockRejectedValue(new UnauthorizedException('Invalid Firebase ID token'));
 
-      await expect(controller.firebaseLogin({ idToken: 'invalid-token' })).rejects.toThrow(UnauthorizedException);
+      await expect(controller.firebaseLogin(mockRequest(), { idToken: 'invalid-token' })).rejects.toThrow(UnauthorizedException);
     });
   });
 
