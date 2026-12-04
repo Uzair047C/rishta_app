@@ -13,6 +13,8 @@ import { ConsentDto } from './dto/auth.dto';
 
 @Injectable()
 export class AuthService {
+  // Declared before the constructor body runs so field initializers can read it.
+  private readonly configService: ConfigService;
   private readonly firebaseApp: App;
   private readonly oauthClient: OAuth2Client;
   private readonly googleClientIds: string[];
@@ -20,10 +22,12 @@ export class AuthService {
   constructor(
     private readonly usersService: UsersService,
     private readonly jwtService: JwtService,
-    private readonly configService: ConfigService,
+    configService: ConfigService,
     private readonly db: Db,
     private readonly stream: StreamService,
   ) {
+    // Must be assigned before field initializers below read it (TS2729 fix).
+    this.configService = configService;
     // Initialize Firebase Admin SDK
     this.firebaseApp = this.initializeFirebase();
 
@@ -59,6 +63,11 @@ export class AuthService {
   // Refresh token settings
   private readonly REFRESH_TOKEN_TTL_DAYS = 30;
   private readonly ACCESS_TOKEN_TTL_MINUTES = 15;
+  /** Reuse-detection grace window (seconds): a client retrying a refresh that
+   * timed out after the server already rotated is a retry, not an attack. */
+  private get REUSE_GRACE_SECONDS(): number {
+    return Number(this.configService.get<string>('REFRESH_REUSE_GRACE_SECONDS') ?? '15') || 15;
+  }
 
   // SHA-256 hash for refresh token (high-entropy token, no bcrypt needed)
   private hashToken(token: string): string {
@@ -104,13 +113,14 @@ export class AuthService {
   private async finishLogin(
     user: UserRow,
     consent?: ConsentDto[],
+    consentMeta?: { ip?: string; userAgent?: string },
   ): Promise<{ accessToken: string; refreshToken: string; user: UserRow; profileComplete: boolean }> {
     if (user.status && user.status !== 'active') {
       throw new ForbiddenException(`account_${user.status}`);
     }
 
     if (consent && consent.length > 0) {
-      await this.recordConsent(user.id, consent);
+      await this.recordConsent(user.id, consent, consentMeta);
     }
 
     // Check if user has completed onboarding
@@ -135,6 +145,7 @@ export class AuthService {
   async firebaseLogin(
     idToken: string,
     consent?: ConsentDto[],
+    consentMeta?: { ip?: string; userAgent?: string },
   ): Promise<{ accessToken: string; refreshToken: string; user: UserRow; profileComplete: boolean }> {
     const firebasePayload = await this.validateFirebaseIdToken(idToken);
 
@@ -155,14 +166,14 @@ export class AuthService {
           firebasePayload.emailVerified,
         );
 
-    return this.finishLogin(user, consent);
+    return this.finishLogin(user, consent, consentMeta);
   }
 
   /**
    * Raw Google Sign-In: verifies a Google-issued ID token with google-auth-library.
    * Find-or-create keyed on the Google `sub` (stored as provider_subject).
    */
-  async googleLogin(idToken: string, consent?: ConsentDto[]): Promise<{ accessToken: string; refreshToken: string; user: UserRow; profileComplete: boolean }> {
+  async googleLogin(idToken: string, consent?: ConsentDto[], consentMeta?: { ip?: string; userAgent?: string }): Promise<{ accessToken: string; refreshToken: string; user: UserRow; profileComplete: boolean }> {
     let ticket;
     try {
       ticket = await this.oauthClient.verifyIdToken({ idToken, audience: this.googleClientIds });
@@ -180,19 +191,23 @@ export class AuthService {
 
     const user = await this.findOrCreateByGoogleSub(payload.sub, payload.email ?? '', payload.name);
 
-    return this.finishLogin(user, consent);
+    return this.finishLogin(user, consent, consentMeta);
   }
 
   /** Upsert the client-captured consent timestamps. Best-effort: a failed
-   * insert must not block sign-in. */
-  private async recordConsent(userId: string, consent: ConsentDto[]): Promise<void> {
+   * insert must not block sign-in. Idempotent per (user, document). */
+  private async recordConsent(
+    userId: string,
+    consent: ConsentDto[],
+    meta?: { ip?: string; userAgent?: string },
+  ): Promise<void> {
     try {
       for (const c of consent) {
         await this.db.query(
-          `INSERT INTO user_consents (user_id, document, accepted_at)
-           VALUES ($1, $2, $3)
+          `INSERT INTO user_consents (user_id, document, accepted_at, ip, user_agent)
+           VALUES ($1, $2, $3, $4, $5)
            ON CONFLICT (user_id, document) DO NOTHING`,
-          [userId, c.document, c.acceptedAt],
+          [userId, c.document, c.acceptedAt, meta?.ip, meta?.userAgent],
         );
       }
     } catch (err) {
@@ -263,17 +278,18 @@ export class AuthService {
 
     // Atomic rotation with reuse detection in single transaction
     return this.db.tx(async (conn) => {
-      // Look up token by hash directly (O(1) with unique index)
+      // FOR UPDATE serializes concurrent refreshes with the same token: the
+      // loser blocks here, then sees revoked_at set and either follows the
+      // grace window (retry) or trips reuse detection (theft).
       const existingToken = await conn.oneOrNone<{
         id: string;
         user_id: string;
-        token_hash: string;
         expires_at: Date;
         revoked_at: Date | null;
         family_id: string;
         replaced_by: string | null;
       }>(
-        'SELECT id, user_id, token_hash, expires_at, revoked_at, family_id, replaced_by FROM refresh_tokens WHERE token_hash = $1',
+        'SELECT id, user_id, expires_at, revoked_at, family_id, replaced_by FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE',
         [tokenHash]
       );
 
@@ -282,10 +298,20 @@ export class AuthService {
       }
 
       if (existingToken.revoked_at) {
-        // Reuse detection: token was already used and revoked
         if (existingToken.replaced_by) {
-          // Revoke entire family - potential token theft
-          await conn.query(
+          // Reuse inside the grace window = a client retrying a refresh that
+          // actually succeeded server-side. Point them at the replacement
+          // instead of killing the family. Outside the window = theft signal.
+          const revokedMsAgo = Date.now() - new Date(existingToken.revoked_at).getTime();
+          if (revokedMsAgo <= this.REUSE_GRACE_SECONDS * 1000) {
+            throw new UnauthorizedException('token_superseded');
+          }
+          // Revoke entire family - potential token theft. Runs on the pool,
+          // NOT the tx: the throw below rolls the tx back, which would undo
+          // the revocation (the old code did exactly that — silent no-op).
+          // No deadlock: the FOR UPDATE lock is on the already-revoked row,
+          // which the "revoked_at IS NULL" filter excludes.
+          await this.db.query(
             'UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL',
             [existingToken.family_id]
           );
@@ -309,7 +335,10 @@ export class AuthService {
       // Generate new token pair
       const newRefreshToken = this.generateRefreshToken();
       const newTokenHash = this.hashToken(newRefreshToken);
-      const newFamilyId = randomBytes(16).toString('hex');
+      // Inherit the family: rotation chains stay revocable as one unit. (The
+      // old code minted a fresh family_id per refresh, which silently broke
+      // family revocation and reuse detection.)
+      const newFamilyId = existingToken.family_id;
       const expiresAt = new Date(Date.now() + this.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
 
       // Insert new token first
@@ -327,7 +356,7 @@ export class AuthService {
 
       // Issue new access token
       const jwtSecret = this.configService.get<string>('JWT_SECRET')!;
-      const accessToken = this.jwtService.sign({ userId: existingToken.user_id }, {
+      const accessToken = this.jwtService.sign({ sub: existingToken.user_id }, {
         secret: jwtSecret,
         expiresIn: `${this.ACCESS_TOKEN_TTL_MINUTES}m`,
         issuer: this.configService.get<string>('JWT_ISSUER') ?? 'rishta-api',
@@ -345,7 +374,7 @@ export class AuthService {
     }
 
     // Generate access token with iss/aud claims
-    const accessToken = this.jwtService.sign({ userId }, {
+    const accessToken = this.jwtService.sign({ sub: userId }, {
       secret: jwtSecret,
       expiresIn: `${this.ACCESS_TOKEN_TTL_MINUTES}m`,
       issuer: this.configService.get<string>('JWT_ISSUER') ?? 'rishta-api',

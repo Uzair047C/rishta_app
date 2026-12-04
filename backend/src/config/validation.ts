@@ -78,6 +78,9 @@ export const appConfigSchema = Joi.object({
   // Rate limits
   THROTTLE_DEFAULT_LIMIT: Joi.number().integer().min(1).default(100),
   THROTTLE_DEFAULT_TTL: Joi.number().integer().min(1000).default(60000),
+
+  // Refresh-token reuse grace window (seconds)
+  REFRESH_REUSE_GRACE_SECONDS: Joi.number().integer().min(0).max(300).default(15),
 }).unknown(true);
 
 /**

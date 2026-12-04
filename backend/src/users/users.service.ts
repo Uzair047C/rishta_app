@@ -87,7 +87,20 @@ export class UsersService {
       if (user) {
         // Check if this user already has a different firebase_uid
         if (user.firebase_uid && user.firebase_uid !== firebaseUid) {
-          throw new ConflictException('account_exists_with_different_provider');
+          // Unverified row + verified claim = same human re-signing in through
+          // another provider (e.g. password first, Google later): the verified
+          // claim takes over the row. A VERIFIED row owned by another uid is a
+          // real conflict — we cannot prove they are the same person.
+          if (user.email_verified) {
+            throw new ConflictException('account_exists_with_different_provider');
+          }
+          await this.db.query(
+            `UPDATE users SET firebase_uid = $2, email_verified = true WHERE id = $1`,
+            [user.id, firebaseUid],
+          );
+          user.firebase_uid = firebaseUid;
+          user.email_verified = true;
+          return user;
         }
         // Link this Firebase account to the user
         await this.db.query(
