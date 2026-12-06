@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { FeedFilters, FeedResult, FeedService } from './feed.service';
 
@@ -15,6 +15,7 @@ class FeedQuery implements FeedFilters {
   @IsOptional() @IsString() sect?: string;
   @IsOptional() @IsString() maritalStatus?: string;
   @IsOptional() @IsString() education?: string;
+  @IsOptional() @Type(() => Boolean) @IsBoolean() drinksAlcohol?: boolean;
   @IsOptional() @IsString() city?: string;
 }
 

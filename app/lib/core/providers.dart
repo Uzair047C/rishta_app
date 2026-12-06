@@ -65,12 +65,63 @@ final myProfileProvider = AsyncNotifierProvider<MyProfileNotifier, MyProfile>(
 );
 
 class MyProfileNotifier extends RemoteAsync<MyProfile> {
+  // Onboarding screens emit UI-friendly values ('Sunni', 'strictly_practising',
+  // 'Married', Set<Tag>) — the backend DTO is camelCase + lowercase enums with
+  // forbidNonWhitelisted, so every save is normalized here at the single
+  // choke point instead of in every screen.
+  static const _sect = {'Sunni': 'sunni', 'Shia': 'shia', 'Other': 'other', 'Prefer not to say': 'prefer_not_to_say'};
+  static const _practice = {
+    'strictly_practising': 'strictly',
+    'actively_practising': 'actively',
+    'occasionally_practising': 'occasionally',
+    'not_practising': 'not_practising',
+    'strictly': 'strictly',
+    'actively': 'actively',
+    'occasionally': 'occasionally',
+  };
+  static const _marital = {
+    'Never married': 'never_married',
+    'Divorced': 'divorced',
+    'Separated': 'separated',
+    'Annulled': 'annulled',
+    'Widowed': 'widowed',
+    'Married': 'married',
+  };
+
+  /// Public for tests: maps onboarding UI values to backend DTO shape.
+  static Map<String, Object?> normalizeProfileSave(Map<String, Object?> body) {
+    final out = <String, Object?>{};
+    for (final e in body.entries) {
+      switch (e.key) {
+        case 'sect':
+          out[e.key] = _sect[e.value] ?? e.value;
+        case 'religious_practice_level':
+          out['religiousPracticeLevel'] = _practice[e.value] ?? e.value;
+        case 'marital_status':
+          out['maritalStatus'] = _marital[e.value] ?? e.value;
+        case 'interests':
+          out['interestIds'] = [
+            for (final v in e.value as Iterable)
+              v is Tag ? v.id : int.tryParse('$v') ?? v,
+          ];
+        case 'personality_traits':
+          out['personalityTraits'] = [
+            for (final v in e.value as Iterable)
+              v is TagItem ? v.label : '$v',
+          ];
+        default:
+          out[e.key] = e.value;
+      }
+    }
+    return out;
+  }
+
   @override
   Future<MyProfile> fetch(Api api) =>
       api.get('/profile', (j) => MyProfile.fromJson(j as Map<String, dynamic>));
 
   Future<void> save(Map<String, Object?> body) async {
-    await api.post('/profile', body: body);
+    await api.post('/profile', body: normalizeProfileSave(body));
     await reload();
   }
 
@@ -134,23 +185,65 @@ final personalityCategoriesProvider = FutureProvider<List<TagCategory>>((ref) as
 /// ----------------------------------------------------------- filters
 
 class FeedFilters {
-  const FeedFilters({this.minAge = 18, this.maxAge = 60, this.radiusKm});
+  const FeedFilters({
+    this.minAge = 18,
+    this.maxAge = 60,
+    this.radiusKm,
+    this.religiousPracticeLevel,
+    this.sect,
+    this.maritalStatus,
+    this.education,
+  });
 
   final int minAge;
   final int maxAge;
   final int? radiusKm;
 
-  FeedFilters copyWith({int? minAge, int? maxAge, int? radiusKm, bool clearRadius = false}) =>
+  /// Faith / lifestyle filters (gap doc #1). Values are the backend enum
+  /// literals, e.g. 'sunni', 'strictly', 'never_married'.
+  final String? religiousPracticeLevel;
+  final String? sect;
+  final String? maritalStatus;
+  final String? education;
+
+  /// Faith filters that are actually set — the sheet shows a "filters on" pill.
+  int get activeCount => [
+        religiousPracticeLevel,
+        sect,
+        maritalStatus,
+        education,
+      ].where((f) => f != null).length;
+
+  FeedFilters copyWith({
+    int? minAge,
+    int? maxAge,
+    int? radiusKm,
+    bool clearRadius = false,
+    String? religiousPracticeLevel,
+    String? sect,
+    String? maritalStatus,
+    String? education,
+    bool clearFaith = false,
+  }) =>
       FeedFilters(
         minAge: minAge ?? this.minAge,
         maxAge: maxAge ?? this.maxAge,
         radiusKm: clearRadius ? null : (radiusKm ?? this.radiusKm),
+        religiousPracticeLevel:
+            clearFaith ? null : (religiousPracticeLevel ?? this.religiousPracticeLevel),
+        sect: clearFaith ? null : (sect ?? this.sect),
+        maritalStatus: clearFaith ? null : (maritalStatus ?? this.maritalStatus),
+        education: clearFaith ? null : (education ?? this.education),
       );
 
   Map<String, Object?> toQuery() => {
         'minAge': minAge,
         'maxAge': maxAge,
         if (radiusKm != null) 'radiusKm': radiusKm,
+        if (religiousPracticeLevel != null) 'religiousPracticeLevel': religiousPracticeLevel,
+        if (sect != null) 'sect': sect,
+        if (maritalStatus != null) 'maritalStatus': maritalStatus,
+        if (education != null) 'education': education,
       };
 }
 

@@ -17,6 +17,7 @@ export interface FeedFilters {
   sect?: string;
   maritalStatus?: string;
   education?: string;
+  drinksAlcohol?: boolean;
   city?: string;
 }
 
@@ -182,6 +183,11 @@ export class FeedService {
       const ed = p.add();
       profileFilter += ` AND p.education = $${ed}`;
       params.push(f.education);
+    }
+    if (f.drinksAlcohol !== undefined) {
+      const d = p.add();
+      profileFilter += ` AND p.drinks_alcohol = $${d}`;
+      params.push(f.drinksAlcohol);
     }
     if (f.city) {
       const ct = p.add();

@@ -70,20 +70,96 @@ class ChannelPage extends ConsumerWidget {
         appBar: StreamChannelHeader(
           actions: [
             IconButton(
+              icon: const Icon(Icons.timer_outlined),
+              tooltip: 'Disappearing messages',
+              onPressed: () => _disappearingSheet(context, ref),
+            ),
+            IconButton(
               icon: const Icon(Icons.more_vert),
               tooltip: 'Safety menu',
               onPressed: () => _safetyMenu(context, ref),
             ),
           ],
         ),
-        body: const Column(
+        body: Column(
           children: [
-            Expanded(child: StreamMessageListView()),
-            StreamMessageInput(),
+            // Disappearing messages (gap doc #6): channel ttl is the server-enforced
+            // vanish timer; expired messages render as tombstones via messageBuilder.
+            Expanded(
+              child: StreamMessageListView(
+                messageBuilder: (context, details, messages, defaultMessageWidget) {
+                  final msg = details.message;
+                  final ttl = channel.extraData['ttl'];
+                  if (ttl is int && ttl > 0) {
+                    final expires = msg.createdAt.add(Duration(seconds: ttl));
+                    if (DateTime.now().isAfter(expires)) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Center(
+                          child: Text(
+                            'Message expired',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      );
+                    }
+                  }
+                  return defaultMessageWidget;
+                },
+              ),
+            ),
+            const StreamMessageInput(),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _disappearingSheet(BuildContext context, WidgetRef ref) async {
+    final current = channel.extraData['ttl'];
+    final currentTtl = current is int ? current : 0;
+
+    final ttl = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SectionHeader('Disappearing messages'),
+            for (final MapEntry(:key, :value) in const {
+              'Off': 0,
+              '24 hours': 86400,
+              '7 days': 604800,
+            }.entries)
+              ListTile(
+                title: Text(key),
+                trailing: currentTtl == value ? const Icon(Icons.check, size: 18) : null,
+                onTap: () => Navigator.of(sheetContext).pop(value),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (ttl == null || !context.mounted) return;
+
+    try {
+      await channel.updatePartial(
+        set: ttl > 0 ? {'ttl': ttl} : null,
+        unset: ttl > 0 ? null : ['ttl'],
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ttl > 0
+              ? 'Messages will disappear after ${ttl == 86400 ? '24 hours' : '7 days'}.'
+              : 'Disappearing messages off.'),
+        ));
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(messageFor(e))));
+      }
+    }
   }
 
   Future<void> _safetyMenu(BuildContext context, WidgetRef ref) async {

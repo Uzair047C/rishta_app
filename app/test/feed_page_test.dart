@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:rishta/core/models.dart';
 import 'package:rishta/core/providers.dart';
+// MyProfileNotifier comes from providers.dart.
 
 // The non-trivial bit of the feed client: pages append onto _page and the
 // opaque nextCursor from the server is threaded through unchanged. If the
@@ -49,5 +50,23 @@ void main() {
 
     expect(appended.cards.map((c) => c.userId), ['a', 'b']);
     expect(appended.nextCursor, 'CURSOR-2');
+  });
+
+  test('normalizeProfileSave maps onboarding UI values to backend DTO shape', () {
+    final out = MyProfileNotifier.normalizeProfileSave({
+      'sect': 'Sunni',
+      'religious_practice_level': 'strictly_practising',
+      'marital_status': 'Never married',
+      'interests': [1, 2],
+      'personality_traits': ['Calm'],
+      'name': 'Aisha',
+    });
+
+    expect(out['sect'], 'sunni');
+    expect(out['religiousPracticeLevel'], 'strictly');
+    expect(out['maritalStatus'], 'never_married');
+    expect(out['interestIds'], [1, 2]);
+    expect(out['personalityTraits'], ['Calm']);
+    expect(out['name'], 'Aisha');
   });
 }
